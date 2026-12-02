@@ -6,6 +6,7 @@ __ECHOC_SOURCED=1
 
 [[ -n "${VERBOSE:-}" ]] && echo "Loading ${BASH_SOURCE[0]} from ${BASH_SOURCE[1]}:${BASH_LINENO[0]}"
 
+# We use associative arrays show we need bash 4+
 # shellcheck disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/check_dependencies"
 
@@ -80,7 +81,7 @@ declare -A _echoc__COLORS=(
 )
 
 # Disable colors if stdout is not a TTY OR if NO_COLOR is set
-if [[ ! -t 1 ]] || [[ -n "${NO_COLOR+x}" ]]; then
+if [[ ! -t 0 ]] || [[ -n "${NO_COLOR+x}" ]]; then
 	for key in "${!_echoc__COLORS[@]}"; do
 		_echoc__COLORS["$key"]=""
 	done
@@ -100,36 +101,69 @@ echoc() {
 
 	# set -- "${POSITIONAL_ARGS[@]}" # restore positional parameters
 
-
 	# Variables
 	local skip_newline=false
 	local skip_reset=false
 
+	local header_line=""
+	local in_line_header=false
 	for arg in "$@"; do
-		local argl; argl=$(echo "$arg" | tr '[:upper:]' '[:lower:]') || return 1
+		local argl
+		argl=$(echo "$arg" | tr '[:upper:]' '[:lower:]') || return 1
+
+		# If we're writing a header line, just append to the variable and continue
+		if $in_line_header; then
+			if [[ "$argl" =~ ^-[a-z0-9]+$ ]]; then
+				echo "Cannot send other color commands with a header line"
+				return 1
+			fi
+
+			header_line="$header_line $arg"
+			continue
+		fi
+
+		# Look up a color, if available
 		if [[ "$argl" =~ ^-[a-z0-9]+$ ]]; then
 			if [[ -v _echoc__COLORS["$argl"] ]]; then
 				echo -en "${_echoc__COLORS["$argl"]}"
 				continue
 			fi
 		fi
+
+		# Handle non-color arguments
 		case $argl in
-			# Special definitions
-			-header|-heading) echo -en "${_echoc__COLORS["-lightblue"]}" ;; # blue
-			-subheader|-subheading) echo -en "${_echoc__COLORS["-lightcyan"]}" ;; # cyan
-			-error) echo -en "${_echoc__COLORS["-red"]}" ;; # red
-			-warning|-warn) echo -en "${_echoc__COLORS["-darkyellow"]}" ;; # orange
-			-information|-info) echo -en "${_echoc__COLORS["-nocolor"]}" ;; # nocolor
-			-debug) echo -en "${_echoc__COLORS["-darkgray"]}" ;; # darkgray
+		# Special definitions
+		-header | -heading) echo -en "${_echoc__COLORS["-lightblue"]}" ;;       # blue
+		-subheader | -subheading) echo -en "${_echoc__COLORS["-lightcyan"]}" ;; # cyan
+		-error) echo -en "${_echoc__COLORS["-red"]}" ;;                         # red
+		-warning | -warn) echo -en "${_echoc__COLORS["-darkyellow"]}" ;;        # orange
+		-information | -info) echo -en "${_echoc__COLORS["-nocolor"]}" ;;       # nocolor
+		-debug) echo -en "${_echoc__COLORS["-darkgray"]}" ;;                    # darkgray
 
-			# Switches
-			-n|--skip-newline) skip_newline=true ;;
-			--skip-reset) skip_reset=true ;;
+		-headerline | --headingline)
+			line=""
+			in_line_header=true
+			;;
 
-			# Else
-			*) echo -n "$arg" ;;
+		# Switches
+		-n | --skip-newline) skip_newline=true ;;
+		--skip-reset) skip_reset=true ;;
+
+		# Else
+		*) echo -n "$arg" ;;
 		esac
 	done
+
+	if $in_line_header; then
+		local cols=${COLUMNS:-$(tput cols)}
+		printf -v pad "%*s" "$cols" ""
+		local line="$pad"
+		if [[ -n "$header_line" ]]; then
+			printf -v line "== %s %s" "$header_line" "${pad// /=}"
+		fi
+		echoc -header "${line:0:$cols}"
+		return $?
+	fi
 
 	if ! $skip_reset; then
 		echo -en "${_echoc__COLORS["-reset"]}"
@@ -141,5 +175,3 @@ echoc() {
 
 	return 0
 }
-
-return 0

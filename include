@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 
-[ -n "${__INCLUDE_SOURCED:-}" ] && return
-__INCLUDE_SOURCED=1
+[ -n "${__INCLUDE_LIB_SOURCED:-}" ] && return
+__INCLUDE_LIB_SOURCED=1
 
 [[ -n "${VERBOSE:-}" ]] && echo "Loading ${BASH_SOURCE[0]}"
 
@@ -22,4 +22,4 @@ done
 
 [[ -n "${VERBOSE:-}" ]] && echo " > Done loading"
 
-return 0
+true

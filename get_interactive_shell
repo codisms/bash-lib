@@ -1,0 +1,82 @@
+# shellcheck shell=bash
+# cSpell:disable
+
+[ -n "${__GET_INTERACTIVE_SHELL_SOURCED:-}" ] && return
+__GET_INTERACTIVE_SHELL_SOURCED=1
+
+[[ -n "${VERBOSE:-}" ]] && echo "Loading ${BASH_SOURCE[0]} from ${BASH_SOURCE[1]}:${BASH_LINENO[0]}"
+
+# # We have no dependencies so disabled
+# # shellcheck disable=SC1091
+# source "$(dirname "${BASH_SOURCE[0]}")/check_dependencies"
+
+get_interactive_shell() {
+    local pid=$$
+    local ppid tty comm args
+
+    while [ "$pid" -gt 1 ]; do
+		local ppid="" tty="" comm="" args=""
+        read -r ppid tty comm args < <(ps -o ppid=,tty=,comm=,args= -p "$pid" 2>/dev/null)
+
+        # Stop if process is gone or detached from a terminal (Linux: '?', macOS: '??')
+        if [ -z "$ppid" ] || [ "$tty" = "?" ] || [ "$tty" = "??" ]; then
+            return 1
+        fi
+
+        # Extract clean binary name (e.g., "/opt/homebrew/bin/nu" or "-zsh" -> "nu", "zsh")
+        local clean_name="${comm##*/}"
+        clean_name="${clean_name#-}"
+
+        # Check if binary is in /etc/shells OR matches common shells
+        if grep -qE "/${clean_name}$" /etc/shells 2>/dev/null || \
+           case "$clean_name" in sh|bash|zsh|fish|nu|pwsh|elvish|xonsh|ksh|tcsh|csh|dash) true ;; *) false ;; esac; then
+
+            # Strip argv[0] (the first whitespace-delimited token in args)
+            local arg_str="${args#*[[:space:]]}"
+            [ "$arg_str" = "$args" ] && arg_str=""
+
+            local is_interactive=true
+            local skip_next=false
+
+            for token in $arg_str; do
+                if [ "$skip_next" = true ]; then
+                    skip_next=false
+                    continue
+                fi
+
+                case "$token" in
+                    # Explicit or short-bundled non-interactive flags (-c, -ic, -lc, -s, --command)
+                    -c|--command|-Command|-s|--stdin|-[a-zA-Z]c|-[a-zA-Z]s)
+                        is_interactive=false
+                        break
+                        ;;
+                    # Flags that take a separate space-delimited argument value
+                    -o|+o|--config|--env-config|--log-level|--plugin-config|--rcfile|--init-file)
+                        skip_next=true
+                        ;;
+                    # Any other flag starting with '-' or '+' is interactive
+                    -*|+*)
+                        ;;
+                    # Any positional argument not starting with '-' is a script file
+                    *)
+                        is_interactive=false
+                        break
+                        ;;
+                esac
+            done
+
+            if [ "$is_interactive" = true ]; then
+                echo "$clean_name"
+                return 0
+            fi
+        fi
+
+        pid="$ppid"
+    done
+
+    return 1
+}
+
+export INTERACTIVE_SHELL=$(get_interactive_shell)
+
+unset -f get_interactive_shell

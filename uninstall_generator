@@ -1,0 +1,223 @@
+# shellcheck shell=bash
+
+[ -n "${__UNINSTALL_GENERATOR_SOURCED:-}" ] && return
+__UNINSTALL_GENERATOR_SOURCED=1
+
+[[ -n "${VERBOSE:-}" ]] && echo "Loading ${BASH_SOURCE[0]} from ${BASH_SOURCE[1]}:${BASH_LINENO[0]}"
+
+# shellcheck disable=SC1091
+source "$(dirname "${BASH_SOURCE[0]}")/check_dependencies"
+# shellcheck disable=SC1091
+source "$(dirname "${BASH_SOURCE[0]}")/echoc"
+
+UNINSTALL_GENERATOR_FILENAME=
+UNINSTALL_GENERATOR_STEPS=()
+
+uninstaller_init() {
+	if [[ -n "$UNINSTALL_GENERATOR_FILENAME" ]]; then
+		# Do nothing
+		return 0
+	fi
+
+	UNINSTALL_GENERATOR_FILENAME=uninstall.sh
+	UNINSTALL_GENERATOR_STEPS=()
+
+	positional_args=()
+
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+		--debug)
+			set -xv
+			shift
+			;;
+		--filename)
+			if [[ -n "$2" ]] && [[ "${2:0:1}" != "-" ]]; then
+				UNINSTALL_GENERATOR_FILENAME="$2"
+				shift 2
+			else
+				echoc -error "Error: Argument for $1 is missing"
+				return 1
+			fi
+			;;
+		*)
+			positional_args+=("$1")
+			shift
+			;;
+		esac
+	done
+
+	set -- "${positional_args[@]}" # restore positional parameters
+
+	echo "Writing uninstall file to $UNINSTALL_GENERATOR_FILENAME"
+
+	cat <<'EOF' >"$UNINSTALL_GENERATOR_FILENAME"
+#!/usr/bin/env bash
+
+set -eETuo pipefail
+
+trap 'echo "Error in ${BASH_SOURCE[0]} at line ${LINENO}: command \"${BASH_COMMAND}\" exited with status $?" >&2' ERR
+
+SCRIPT_DIR="$(dirname "${BASH_SOURCE[0]}")"
+SUDO=$(which sudo 2> /dev/null)
+
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/lib/include"
+
+POSITIONAL_ARGS=()
+
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		--debug)
+			set -xv
+			shift
+			;;
+		*)
+			POSITIONAL_ARGS+=("$1")
+			shift
+			;;
+	esac
+done
+
+set -- "${POSITIONAL_ARGS[@]}" # restore positional parameters
+
+deep_rm() {
+    local target="$1"
+	if [[ -z "$target" ]]; then
+		echo "No target specified" >&2
+		return 1
+	fi
+
+	if [[ ! -L "$target" && ! -e "$target" ]]; then
+		# Nothing to do
+		return 0
+	fi
+
+	local target_dir="$target"
+	if [[ -L "$target" || -f "$target" ]]; then
+		target_dir="$(dirname "$target")"
+		echo "Removing file $target"
+		rm "$target"
+	fi
+
+	while [ "$target_dir" != "$HOME" ] && [ "$target_dir" != "/" ]; do
+		if [ -f "$target_dir/.DS_Store" ]; then
+			rm -f "$target_dir/.DS_Store" && echo "Deleted file $target_dir/.DS_Store"
+		fi
+
+		if rmdir "$target_dir" 2>/dev/null; then
+			echo "Deleted empty directory: $target_dir"
+		else
+			# echo "Stopped at non-empty dir: $target_dir"
+			break
+		fi
+
+		target_dir=$(dirname "$target_dir")
+	done
+
+	return 0
+}
+
+delete_and_restore_orig() {
+	local target="$1"
+
+	if [[ -L "$target" || -e "$target" ]]; then
+		deep_rm "$target" || return 1
+	fi
+	if [[ -L "${target}.orig" || -e "${target}.orig" ]]; then
+		echo "Restoring ${target}.orig to ${target}"
+		mv "${target}.orig" "${target}"
+	fi
+}
+
+EOF
+
+	if [[ -n "${1:-}" ]]; then
+		echo "$1" >>"$UNINSTALL_GENERATOR_FILENAME"
+		echo >>"$UNINSTALL_GENERATOR_FILENAME"
+	fi
+
+	return 0
+}
+
+uninstaller_add_step() {
+	if [[ -z "$UNINSTALL_GENERATOR_FILENAME" ]]; then
+		# Do nothing
+		return 0
+	fi
+
+	if [[ -z "${1:-}" ]]; then
+		echoc -error "No command provided"
+		return 1
+	fi
+
+	UNINSTALL_GENERATOR_STEPS=("$1" "${UNINSTALL_GENERATOR_STEPS[@]}")
+
+	return 0
+}
+
+# shellcheck disable=SC2120
+uninstaller_write_steps() {
+	if [[ -z "$UNINSTALL_GENERATOR_FILENAME" ]]; then
+		# Do nothing
+		return 0
+	fi
+
+	if ((${#UNINSTALL_GENERATOR_STEPS[@]} == 0)); then
+		# Nothing to do
+		return 0
+	fi
+
+	echo >>"$UNINSTALL_GENERATOR_FILENAME"
+	echo "echo" >>"$UNINSTALL_GENERATOR_FILENAME"
+	if [[ -n "${1:-}" ]]; then
+		echo "echo \"$1\"" >>"$UNINSTALL_GENERATOR_FILENAME"
+	fi
+	for line in "${UNINSTALL_GENERATOR_STEPS[@]}"; do
+		echo "$line" >>"$UNINSTALL_GENERATOR_FILENAME"
+	done
+
+	UNINSTALL_GENERATOR_STEPS=()
+
+	return 0
+}
+
+uninstaller_close() {
+	if [[ -z "$UNINSTALL_GENERATOR_FILENAME" ]]; then
+		# Do nothing
+		return 0
+	fi
+
+	if ((${#UNINSTALL_GENERATOR_STEPS[@]} != 0)); then
+		uninstaller_write_steps || return 1
+	fi
+
+	cat <<'EOF' >>"$UNINSTALL_GENERATOR_FILENAME"
+
+if [[ -f "${BASH_SOURCE[0]}" ]]; then
+	rm -f "${BASH_SOURCE[0]}"
+fi
+
+echo
+EOF
+
+	if [[ -n "${1:-}" ]]; then
+		echo "echo \"$1\"" >>"$UNINSTALL_GENERATOR_FILENAME"
+	else
+		echo "echo \"Done\"" >>"$UNINSTALL_GENERATOR_FILENAME"
+	fi
+
+	cat <<'EOF' >>"$UNINSTALL_GENERATOR_FILENAME"
+
+if [[ "$(ps -p $PPID -o comm=)" == "zsh" ]]; then
+	echo
+	echo "Please logout and reload your shell or run 'exec zsh -l'"
+fi
+EOF
+
+	chmod +x "$UNINSTALL_GENERATOR_FILENAME"
+
+	UNINSTALL_GENERATOR_FILENAME=
+	UNINSTALL_GENERATOR_STEPS=()
+
+	return 0
+}

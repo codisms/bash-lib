@@ -9,13 +9,16 @@ __SAFE_CREATE_SYMLINK_SOURCED=1
 source "$(dirname "${BASH_SOURCE[0]}")/check_dependencies"
 # shellcheck disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/echoc"
-
+# shellcheck disable=SC1091
+source "$(dirname "${BASH_SOURCE[0]}")/uninstall_generator"
 
 _safe_create_symlink__set_permissions() {
 	set -e
 
-	local src; src="$(realpath -sm "$1")" || return 1
-	local target; target="$(realpath -sm "$2")" || return 1
+	local src
+	src="$(realpath -sm "$1")" || return 1
+	local target
+	target="$(realpath -sm "$2")" || return 1
 
 	if [[ -d "${src}" ]]; then
 		chmod 700 "${target}" || return 1
@@ -34,23 +37,22 @@ safe_create_symlink() {
 
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
-			--no-backup)
-				no_backup=true
-				shift
-				;;
-			--skip-if-exists)
-				skip_if_exists=true
-				shift
-				;;
-			*)
-				positional_args+=("$1")
-				shift
-				;;
+		--no-backup)
+			no_backup=true
+			shift
+			;;
+		--skip-if-exists)
+			skip_if_exists=true
+			shift
+			;;
+		*)
+			positional_args+=("$1")
+			shift
+			;;
 		esac
 	done
 
 	set -- "${positional_args[@]}" # restore positional parameters
-
 
 	if [[ -z "$1" ]]; then
 		echoc -error "Source file/directory is missing"
@@ -61,8 +63,10 @@ safe_create_symlink() {
 		return 1
 	fi
 
-	local src; src="$(realpath -sm "$1")" || return 1
-	local target; target="$(realpath -sm "$2")" || return 1
+	local src
+	src="$(realpath -sm "$1")" || return 1
+	local target
+	target="$(realpath -sm "$2")" || return 1
 
 	if [[ ! -e "$src" ]]; then
 		echoc -error "Source file ${src} does not exist"
@@ -104,10 +108,9 @@ safe_create_symlink() {
 	echo "Creating link from $src to $target"
 	mkdir -p "$(dirname "$target")" || return 1
 	ln -sn "$src" "$target" || return 1
+	uninstaller_add_step "delete_and_restore_orig \"$target\""
 
 	_safe_create_symlink__set_permissions "$src" "$target" || return 1
 
 	return 0
 }
-
-return 0

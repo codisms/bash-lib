@@ -7,33 +7,39 @@ __CHECK_DEPENDENCIES_SOURCED=1
 
 # We cannot load any other dependencies from here; everything calls into this
 
-FAIL=false
-if (( BASH_VERSINFO[0] < 4 )); then
-	echo -e "\033[0;31mOld MacOS version of bash detected. Please install the updated bash package.\033[0m"
-	FAIL=true
-fi
-TOOLS_TO_CHECK=(
-	"realpath:coreutils" "basename:coreutils" "dirname:coreutils"
-	"awk:gawk"
-	"xargs:findutils" "find:findutils"
-	"sed:gnu-sed"
-	"tar:gnu-tar"
-	"grep:grep"
-)
-for line in "${TOOLS_TO_CHECK[@]}"; do
-	IFS=":" read -r cmd package <<< "$line"
+if [[ -f "${HOME}/config/check_dependencies" ]]; then
+	[[ -n "${VERBOSE:-}" ]] && echo "Dependencies previously passed; short-circuit"
+else
 
-	if ! "$cmd" --version >/dev/null 2>&1; then
-		echo -e "\033[0;31mOld MacOS version of $cmd detected. Please install the $package package.\033[0m"
+	FAIL=false
+	if ((BASH_VERSINFO[0] < 4)); then
+		echo -e "\033[0;31mOld MacOS version of bash detected. Please install the updated bash package.\033[0m"
 		FAIL=true
 	fi
-done
+	TOOLS_TO_CHECK=(
+		"realpath:coreutils" "basename:coreutils" "dirname:coreutils"
+		"awk:gawk"
+		"xargs:findutils" "find:findutils"
+		"sed:gnu-sed"
+		"tar:gnu-tar"
+		"grep:grep"
+	)
+	for line in "${TOOLS_TO_CHECK[@]}"; do
+		IFS=":" read -r cmd package <<<"$line"
 
-$FAIL && exit 1
+		if ! "$cmd" --version >/dev/null 2>&1; then
+			echo -e "\033[0;31mOld MacOS version of $cmd detected. Please install the $package package.\033[0m"
+			FAIL=true
+		fi
+	done
 
-[[ -n "${VERBOSE:-}" ]] && echo "Dependencies passed"
+	$FAIL && exit 1
 
-unset FAIL
-unset TOOLS_TO_CHECK
+	mkdir -p "${HOME}/.config"
+	touch "${HOME}/.config/check_dependencies"
 
-return 0
+	[[ -n "${VERBOSE:-}" ]] && echo "Dependencies passed"
+
+	unset FAIL
+	unset TOOLS_TO_CHECK
+fi
